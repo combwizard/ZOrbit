@@ -386,6 +386,8 @@ class App:
         self._profile_wait = 0          # ticks spent waiting for a pointer's folder to appear
         self._frozen = False            # the files were made by a newer ZOrbit: no switching, nothing written
         self.target_exe = target_exe.lower()
+        self.zbrush = W.ProcessWatch(self.target_exe)   # the running ZBrush processes, without a snapshot every tick
+        self._front_poked = 0           # the foreground pid that last made self.zbrush look again
         self.exit_with_target = exit_with_target
         self.no_tray = no_tray
         self.tray = None
@@ -395,7 +397,7 @@ class App:
         self._theme_sig = ("dark", "")  # theme.signature() of that load: the name, and for zbrush the scheme's digest
         self._lib_sig = None            # (user_folders_signature, dirs_signature) last seen; None before the first check
         self._lib_sig_failed = False    # reading it failed (logged once until it works again)
-        self._lib_dirs = None           # brushes.dirs_signature() from the last process scan, LIB_DIRS_EVERY apart
+        self._lib_dirs = None           # brushes.dirs_signature() from the last look, LIB_DIRS_EVERY apart
         self._lib_dirs_t = -LIB_DIRS_EVERY
         self._lib_rebuild = None        # the thread reading the library again, or None
         self._lib_again = False         # the folders changed (again): the thread makes one more pass
@@ -475,9 +477,9 @@ class App:
             return
         try:
             now = time.monotonic()
-            if now - self._lib_dirs_t >= LIB_DIRS_EVERY:   # which ZBrush's folders: a process scan, so not every tick
+            if now - self._lib_dirs_t >= LIB_DIRS_EVERY:   # which ZBrush's folders: it reads files, so not every tick
                 self._lib_dirs_t = now
-                self._lib_dirs = brushes.dirs_signature()
+                self._lib_dirs = brushes.dirs_signature(self.zbrush.pids())
             sig = (brushes.user_folders_signature(), self._lib_dirs)
         except Exception as e:
             if not self._lib_sig_failed:
@@ -2144,7 +2146,7 @@ class App:
     def _check_elevated(self):
         """A ZBrush running as administrator hides its process and its keys from this (normal) app, so hotkeys
         cannot work there. Looks at every ZBrush process, logs each once, and tells activity.json."""
-        pids = W.pids_named(self.target_exe)
+        pids = self.zbrush.pids()
         if self._token_check is None:
             # Our own token must read as "not elevated": if even that fails, the token call cannot be trusted and
             # only an unreadable process image counts, so a normal ZBrush is never reported by mistake.
@@ -2161,6 +2163,16 @@ class App:
             del self._elevated[pid]
         self.activity.note_elevated(any(self._elevated.values()))
 
+    def _poke_on_front(self):
+        """A ZBrush that has just started comes to the front: self.zbrush looks again then, not up to 30 s later. A
+        process that cannot be read (a ZBrush running as administrator) may be one too. Once per foreground process."""
+        pid = self._front_pid()
+        if not pid or pid == self._front_poked or self.zbrush.known(pid):
+            return
+        if self._exe_of(pid) in (self.target_exe, ""):
+            self._front_poked = pid
+            self.zbrush.poke()
+
     def _recent_tick(self):
         """Every RECENT_PREFETCH_S while ZBrush is in front, has recent.py's worker read the recent slots' lists
         again, so a fan is never older than that. Returns at once; nothing happens without a recent slot."""
@@ -2172,10 +2184,11 @@ class App:
 
     def _watch_target(self):
         _trim_log()                     # every 3 s, not only at start: a long session must not grow the log for ever
+        self._poke_on_front()
         self._check_elevated()
         if not self.exit_with_target:
             return
-        if self.target_exe in W.running_exe_names():
+        if self.zbrush.pids():
             self._target_misses = 0
             return
         self._target_misses += 1

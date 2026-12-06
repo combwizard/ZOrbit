@@ -15,6 +15,10 @@ All notable changes to this project are listed here. The format follows
 
 - Two ZBrush installs of the same year, such as 2027.0.1 and 2027.1.0, are named by their full version on Studio's
   **Setup** screen instead of both reading **ZBrush 2027**.
+- While it sits idle, the app no longer lists every running process several times a minute to see whether ZBrush is
+  still there. It holds on to each running ZBrush and asks it, which costs next to nothing, and lists the processes
+  again only when one closes, a new ZBrush comes to the front, or 30 seconds have passed. A ZBrush running as
+  administrator cannot be held on to, so while one runs the app lists the processes as before.
 
 ## [0.25.0] - 2026-11-17
 

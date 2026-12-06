@@ -8,6 +8,7 @@ import ctypes
 import ctypes.wintypes as w
 import os
 import re
+import time
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -476,6 +477,66 @@ def pids_named(name: str) -> list[int]:
     finally:
         CloseHandle(snap)
     return pids
+
+
+
+class ProcessWatch:
+    """The running processes of one exe, kept without a process snapshot on every look. A snapshot of every process
+    costs about 13 ms with some 170 running, and the app looks several times a minute. Instead each process found holds
+    a SYNCHRONIZE handle, which says in about a microsecond whether it has ended, and a new snapshot is taken only when
+    one has ended, when poke() asks for one (a new window of this exe came to the front), or every rescan_s to find a
+    process that started behind other windows. A handle also keeps its pid from being reused while it is held. A
+    process that cannot be opened (one running as administrator can refuse it) cannot be watched this way: while one
+    is running, every look takes a snapshot, as before."""
+
+    def __init__(self, exe: str, rescan_s: float = 30.0, clock=None):
+        self.exe = exe.lower()
+        self.rescan_s = rescan_s
+        self._clock = clock or time.monotonic
+        self._handles = {}          # pid -> SYNCHRONIZE handle
+        self._blind = set()         # pids of the exe that could not be opened
+        self._scanned = None        # clock() of the last snapshot
+        self._dirty = True
+
+    def pids(self) -> list[int]:
+        """Process ids of the exe's running processes, sorted."""
+        now = self._clock()
+        if (self._dirty or self._blind or self._scanned is None or now - self._scanned >= self.rescan_s
+                or any(WaitForSingleObject(h, 0) == WAIT_OBJECT_0 for h in self._handles.values())):
+            self._scan(now)
+        return sorted([*self._handles, *self._blind])
+
+    def known(self, pid: int) -> bool:
+        return pid in self._handles or pid in self._blind
+
+    def poke(self) -> None:
+        """The next look takes a snapshot."""
+        self._dirty = True
+
+    def _scan(self, now: float) -> None:
+        found = set(pids_named(self.exe))
+        for pid in [p for p, h in self._handles.items() if WaitForSingleObject(h, 0) == WAIT_OBJECT_0]:
+            CloseHandle(self._handles.pop(pid))
+            found.discard(pid)              # ended: a snapshot can still list it while its last handles close
+        for pid in [p for p in self._handles if p not in found]:
+            CloseHandle(self._handles.pop(pid))
+        self._blind = set()
+        for pid in found:
+            if pid in self._handles:
+                continue
+            h = OpenProcess(SYNCHRONIZE, False, pid)
+            if h:
+                self._handles[pid] = h
+            else:
+                self._blind.add(pid)
+        self._scanned, self._dirty = now, False
+
+    def close(self) -> None:
+        for h in self._handles.values():
+            CloseHandle(h)
+        self._handles.clear()
+        self._blind = set()
+        self._dirty = True
 
 
 def broadcast_setting_change(topic: str = "Environment") -> bool:

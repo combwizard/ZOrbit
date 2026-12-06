@@ -155,15 +155,17 @@ def find_installs() -> list[dict]:
     return out
 
 
-def running_installs() -> list[dict]:
+def running_installs(pids=None) -> list[dict]:
     """The installations of the ZBrush.exe processes running now, newest year first, each once. A ZBrush running as
-    administrator cannot be asked for its exe path from a normal process, so it is left out."""
+    administrator cannot be asked for its exe path from a normal process, so it is left out. pids: the ZBrush.exe
+    process ids when the caller already has them (the app keeps them in a win32.ProcessWatch), else a process
+    snapshot finds them."""
     try:
         from . import win32 as W
     except ImportError:
         import win32 as W
     out, seen = [], set()
-    for pid in W.pids_named("zbrush.exe"):
+    for pid in W.pids_named("zbrush.exe") if pids is None else pids:
         try:
             e = install_of(W.process_image(pid))
         except Exception:
