@@ -4,7 +4,12 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.25.1] - 2026-12-06
+
+ZOrbit 0.25.1 reads ZBrush 2027.1's own user assets folder, which it missed before, and names two installs of
+the same year by their full version on the **Setup** screen. While idle, the app does almost no work to check
+that ZBrush is still running, and the first frames of the ring's open animation take about half as long to
+draw.
 
 ### Fixed
 
@@ -1095,6 +1100,7 @@ First public release.
   only brushes included with ZBrush.
 - Documentation: README, user guide, third-party notices and contributing guide.
 
+[0.25.1]: https://github.com/combwizard/zorbit/releases/tag/v0.25.1
 [0.25.0]: https://github.com/combwizard/zorbit/releases/tag/v0.25.0
 [0.24.0]: https://github.com/combwizard/zorbit/releases/tag/v0.24.0
 [0.23.0]: https://github.com/combwizard/zorbit/releases/tag/v0.23.0
