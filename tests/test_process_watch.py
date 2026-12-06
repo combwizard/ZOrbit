@@ -84,6 +84,14 @@ def test_a_snapshot_that_still_lists_an_ended_process_leaves_it_out(procs):
     assert not procs.open
 
 
+def test_an_ended_process_still_listed_is_never_counted(procs):
+    procs.running = {12, 7}
+    procs.ended = {12}                                 # gone, but another program still holds it open
+    watch = procs.watch()
+    assert watch.pids() == [7]
+    assert list(procs.open.values()) == [7]
+
+
 def test_a_new_process_is_found_by_the_rescan_or_a_poke(procs):
     watch = procs.watch()
     assert watch.pids() == []

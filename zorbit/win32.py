@@ -525,7 +525,9 @@ class ProcessWatch:
             if pid in self._handles:
                 continue
             h = OpenProcess(SYNCHRONIZE, False, pid)
-            if h:
+            if h and WaitForSingleObject(h, 0) == WAIT_OBJECT_0:
+                CloseHandle(h)                  # ended, still listed while another program holds it open
+            elif h:
                 self._handles[pid] = h
             else:
                 self._blind.add(pid)
