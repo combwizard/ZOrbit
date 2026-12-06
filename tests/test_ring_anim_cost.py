@@ -74,6 +74,30 @@ def test_with_a_fan_open_the_base_keeps_the_fans_hit_surface():
     assert r._hit_surface() is r._hit_surface()                             # kept while the same fans are open
 
 
+def test_the_hit_surface_follows_the_fans_that_are_open():
+    menu, sub = sized_fan_menu()
+    menu.items[2] = menu.items[1]                  # two slots that open the same fan, at different places
+
+    def fresh(path):
+        r = make_ring(menu)
+        r.submenus = lambda mid: sub if mid == "s" else None
+        r._geometry(1.0)
+        r._relayout()
+        r._prepare()
+        r.t0 = 1000.0
+        if path:
+            r._set_open(path, 1000.0)
+        return r
+
+    r = fresh(())
+    for path in ((1,), (), (2,), (1,)):
+        r._set_open(path, 1000.0)
+        want = fresh(path)
+        assert r.size == want.size and r.centre == want.centre
+        assert r._hit_surface().tobytes() == want._hit_surface().tobytes()
+        assert r._base(500).tobytes() == want._base(500).tobytes()
+
+
 def old_halo(r, canvas_size, rad):
     cx, cy = r.centre
     halo = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
@@ -92,15 +116,29 @@ def test_breaths_halo_looks_as_it_did(p):
     assert max(halo.size) <= 2 * (rad + 2.5 * (rad * 0.35 + 1)) + 12        # only the disc and the blur's reach
 
 
-@pytest.mark.parametrize("blur", [ring.BLUR_HALF_AT, 3.0, 9.0, 15.0])
-def test_a_slot_blurred_at_half_size_looks_as_it_did(blur):
-    r = ready()
-    spr = r.sprites[0][0]
+def detailed_sprite(n=120):
+    """A slot picture with fine detail: thin light lines and a letter on a dark disc, harder to blur at half size
+    than any brush picture."""
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((4, 4, n - 4, n - 4), fill=(40, 42, 46, 255), outline=(220, 220, 220, 255), width=2)
+    for x in range(20, n - 20, 7):
+        d.line((x, 24, x, n - 24), fill=(235, 235, 235, 255), width=1)
+    d.text((n // 2 - 4, n // 2 - 6), "T", fill=(255, 255, 255, 255))
+    return im
+
+
+@pytest.mark.parametrize("blur", [ring.BLUR_HALF_AT, 5.0, 9.0, 15.0])
+@pytest.mark.parametrize("which", ["slot", "detailed"])
+def test_a_slot_blurred_at_half_size_looks_as_it_did(blur, which):
+    spr = ready().sprites[0][0] if which == "slot" else detailed_sprite()
     wk = int(spr.size[0] * 0.9)
     old = spr.resize((wk, wk), Image.BILINEAR).filter(ImageFilter.GaussianBlur(blur))
-    new = ring._blurred_small(spr, wk, 0, blur)
+    new = ring._blurred_small(spr, wk, blur)
     assert new.size == old.size
-    assert worst(new, old) <= 14                                            # at full opacity; less while it fades in
+    # At full opacity. The starter menus' pictures come within 13 at BLUR_HALF_AT; fine lines a little more. While
+    # a slot is that blurred it is still fading in or moving, so less is seen.
+    assert worst(new, old) <= (14 if which == "slot" else 24)
 
 
 def test_a_small_blur_is_still_done_at_full_size(monkeypatch):
@@ -112,3 +150,5 @@ def test_a_small_blur_is_still_done_at_full_size(monkeypatch):
     assert not calls
     r._draw_disc(canvas, ((), 0), r.sprites[0], 100, 100, 1.0, 1.0, 0.0, 0, ring.BLUR_HALF_AT)
     assert len(calls) == 1
+    r._draw_disc(canvas, ((), 0), r.sprites[0], 100, 100, 1.0, 1.0, 0.0, 40, ring.BLUR_HALF_AT)
+    assert len(calls) == 1                                                  # a turned slot: the full-size path

@@ -171,7 +171,7 @@ MODES = {
     "snappy": dict(stagger=0, dur=0, fade=0, curve=(0, 0, 1, 1), scale=1.0),
 }
 MODE_NAMES = list(MODES)
-BLUR_HALF_AT = 2.0             # a slot blurred by this many pixels or more is blurred at half size (_blurred_small)
+BLUR_HALF_AT = 3.0             # a slot blurred by this many pixels or more is blurred at half size (_blurred_small)
 
 
 _FONT_CACHE = {}            # (font file, px) -> loaded font, or None when it would not load
@@ -552,14 +552,13 @@ def _blit(canvas, im, x, y):
         canvas.alpha_composite(im, (x + l, y + t), (l, t, r, b))
 
 
-def _blurred_small(im, size, rot, radius):
-    """im scaled to size x size, turned by rot degrees and blurred by radius pixels, as _draw_disc does it, but
-    with the turn and the blur done at half the size and the result scaled up. For a wide blur (the start of the
-    ripple, breath and mist animations, BLUR_HALF_AT pixels or more) it looks the same and costs about half."""
+def _blurred_small(im, size, radius):
+    """im scaled to size x size and blurred by radius pixels, as _draw_disc does it, but with the blur done at half
+    the size and the result scaled up. For a wide blur (the start of the ripple, breath and mist animations,
+    BLUR_HALF_AT pixels or more) it looks the same and costs about half. Not for a slot that is also turned: a turn
+    at half the size lands up to a pixel off once scaled up (no animation turns and blurs at once)."""
     half = max(4, (size + 1) // 2)
     small = im.resize((half, half), Image.BILINEAR)
-    if rot:
-        small = small.rotate(rot, resample=Image.BILINEAR)
     small = small.filter(ImageFilter.GaussianBlur(radius * half / size))
     return small.resize((size, size), Image.BILINEAR)
 
@@ -2353,8 +2352,8 @@ class Ring:
         k = sc * (1.0 + 0.12 * h) / 1.12
         w0 = spr.size[0]
         wk = max(1, int(w0 * k))
-        if blur >= BLUR_HALF_AT and wk >= 16:
-            spr = _blurred_small(spr, wk, rot, blur)
+        if blur >= BLUR_HALF_AT and wk >= 16 and not rot:
+            spr = _blurred_small(spr, wk, blur)
         else:
             if wk != w0:
                 # A slot keeps its size from frame to frame unless it is growing, shrinking or easing its hover, and

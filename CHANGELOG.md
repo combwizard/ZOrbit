@@ -20,7 +20,7 @@ All notable changes to this project are listed here. The format follows
   again only when one closes, a new ZBrush comes to the front, or 30 seconds have passed. A ZBrush running as
   administrator cannot be held on to, so while one runs the app lists the processes as before.
 - The ring's open animation takes less work to draw. The first 100 ms of every opening cost about half what they did,
-  **breath** about a third, and **ripple** and **mist** about a quarter less. The animations look the same.
+  **breath** about a third, and **ripple** and **mist** less too. The animations look the same.
 
 ## [0.25.0] - 2026-11-17
 
