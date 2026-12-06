@@ -1201,7 +1201,8 @@ def main(argv):
             zbrush_colors.current = lambda: scheme     # theme.py asks here for the colours Match ZBrush uses
         if theme not in worlds:                # one world for each theme, made when a picture needs it
             worlds[theme] = World(theme)
-        result = make(worlds[theme])
+        worlds[theme].fans(False)              # as shipped, whatever the picture before it set: one picture alone
+        result = make(worlds[theme])           # comes out as it does in a full run
         path = os.path.join(OUT, file)
         if isinstance(result, tuple):          # a GIF: (frames, milliseconds for each)
             save_gif(path, *result)
