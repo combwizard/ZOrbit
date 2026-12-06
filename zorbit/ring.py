@@ -171,6 +171,7 @@ MODES = {
     "snappy": dict(stagger=0, dur=0, fade=0, curve=(0, 0, 1, 1), scale=1.0),
 }
 MODE_NAMES = list(MODES)
+BLUR_HALF_AT = 3.0             # a slot blurred by this many pixels or more is blurred at half size (_blurred_small)
 
 
 _FONT_CACHE = {}            # (font file, px) -> loaded font, or None when it would not load
@@ -551,6 +552,17 @@ def _blit(canvas, im, x, y):
         canvas.alpha_composite(im, (x + l, y + t), (l, t, r, b))
 
 
+def _blurred_small(im, size, radius):
+    """im scaled to size x size and blurred by radius pixels, as _draw_disc does it, but with the blur done at half
+    the size and the result scaled up. For a wide blur (the start of the ripple, breath and mist animations,
+    BLUR_HALF_AT pixels or more) it looks the same and costs about half. Not for a slot that is also turned: a turn
+    at half the size lands up to a pixel off once scaled up (no animation turns and blurs at once)."""
+    half = max(4, (size + 1) // 2)
+    small = im.resize((half, half), Image.BILINEAR)
+    small = small.filter(ImageFilter.GaussianBlur(radius * half / size))
+    return small.resize((size, size), Image.BILINEAR)
+
+
 def _premultiplied_bgra(im):
     """An RGBA frame as the premultiplied BGRA bytes UpdateLayeredWindow wants. Pillow's BGRa packer premultiplies
     while it packs (it rounds a channel times alpha slightly differently from ImageChops.multiply, by 1 at most);
@@ -749,6 +761,8 @@ class Ring:
         self._last_key = None
         self._base_cache = None
         self._static_cache = None                  # the static layer this ring draws (see _static)
+        self._hit_cache = None                     # (key, canvas): the open fans' hit surface (see _hit_surface)
+        self._fade_src = None                      # (static layer, its alpha channel) for _static_faded
         self._blend_cache, self._resized = {}, {}  # made again by _prepare
         self._icons = {}                           # id(item) -> its icon image, for _sprite_key and the sprites
         self._marks_fn = marks
@@ -2120,10 +2134,30 @@ class Ring:
         key = (self.mode, tuple(self.open), self.size, self._armed)
         if not fading and self._base_cache is not None and self._base_cache[0] == key:
             return self._base_cache[1].copy()
+        cx, cy = self.centre
+        static = self._static()
+        layer = self._static_faded(static, max(0.0, el / 100)) if fading else static
+        hr = self.rsize // 2
+        if not self.open and layer.size == self.size and (int(cx - hr), int(cy - hr)) == (0, 0):
+            canvas = layer.copy() if layer is static else layer    # over nothing: the layer is the canvas
+        else:
+            canvas = self._hit_surface().copy()
+            _blit(canvas, layer, cx - hr, cy - hr)
+        if fading:
+            return canvas
+        self._base_cache = (key, canvas)
+        return canvas.copy()
+
+    def _hit_surface(self):
+        """A canvas with the open fans' wedges and slots at alpha 1 (so clicks between fan slots land on us) and
+        nothing else; kept while the same fans are open."""
+        key = (tuple(self.open), self.size, self.centre)
+        if self._hit_cache is not None and self._hit_cache[0] == key:
+            return self._hit_cache[1]
         canvas = Image.new("RGBA", self.size, (0, 0, 0, 0))
         d = ImageDraw.Draw(canvas)
         cx, cy = self.centre
-        for fan in self._open_fans():              # alpha 1 at 1x, so clicks between fan slots land on us
+        for fan in self._open_fans():
             ax, ay = cx + fan.anchor[0], cy + fan.anchor[1]
             arc = [fan.axis + fan.half * (j / 8 - 1) for j in range(17)]
             d.polygon([(ax, ay)] + [(ax + fan.reach * math.cos(a), ay + fan.reach * math.sin(a)) for a in arc],
@@ -2131,20 +2165,25 @@ class Ring:
             for (px, py), cs in zip(fan.pos, fan.csizes):
                 r = cs * 0.62 + 6 * self.scale
                 d.ellipse((cx + px - r, cy + py - r, cx + px + r, cy + py + r), fill=(0, 0, 0, 1))
-        static = self._static()
-        if fading:
-            faded = _fade(static, max(0.0, el / 100))
-            layer = faded.copy() if faded is not None else Image.new("RGBA", static.size, (0, 0, 0, 0))
-            layer.putalpha(ImageChops.lighter(layer.getchannel("A"), static.getchannel("A").point(
-                lambda v: 1 if v else 0)))                      # keep the invisible click disc
-        else:
-            layer = static
-        hr = self.rsize // 2
-        _blit(canvas, layer, cx - hr, cy - hr)
-        if fading:
-            return canvas
-        self._base_cache = (key, canvas)
-        return canvas.copy()
+        self._hit_cache = (key, canvas)
+        return canvas
+
+    def _static_faded(self, static, a):
+        """The static layer at opacity a, keeping alpha 1 wherever it is not empty, so the ring's click disc works
+        from the first frame. One lookup on the alpha channel: max(alpha * a, 1 if alpha else 0), as _fade and
+        ImageChops.lighter with a mask of the drawn pixels would give."""
+        if a >= 0.999:
+            return static
+        if self._fade_src is None or self._fade_src[0] is not static:
+            self._fade_src = (static, static.getchannel("A"))
+        alpha = self._fade_src[1]
+        if a <= 0.001:                             # nothing drawn yet: only the click disc, in black
+            layer = Image.new("RGBA", static.size, (0, 0, 0, 0))
+            layer.putalpha(alpha.point([1 if v else 0 for v in range(256)]))
+            return layer
+        layer = static.copy()
+        layer.putalpha(alpha.point([max(int(v * a), 1 if v else 0) for v in range(256)]))
+        return layer
 
     # --- animation -------------------------------------------------------------------------------
     def _open_ms(self):
@@ -2211,10 +2250,8 @@ class Ring:
         if a.get("halo"):                          # breath: soft accent halo grows behind the dot
             p = EASE_OUT(min(1.0, el / 900))
             if p > 0.01:
-                rad = 120 * self.scale * p
-                halo = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-                ImageDraw.Draw(halo).ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=_rgba(self.c_hub, 0.12))
-                canvas.alpha_composite(halo.filter(ImageFilter.GaussianBlur(rad * 0.35 + 1)))
+                halo, (hx, hy) = self._halo(120 * self.scale * p)
+                _blit(canvas, halo, cx + hx, cy + hy)
         if a.get("ripples"):                       # two accent rings expanding from the dot
             d = ImageDraw.Draw(canvas)
             for delay in (0, 140):
@@ -2248,6 +2285,27 @@ class Ring:
         for fan in self._open_fans():
             self._draw_fan(canvas, fan, now)
         return canvas
+
+    def _halo(self, rad):
+        """Breath's halo of radius rad: a disc of the hub colour at 12% blurred by rad * 0.35 + 1, and where its top
+        left goes from the ring centre. Blurring the disc blurs its colour and its alpha alike, so one grey mask of
+        the disc is blurred, and each channel is that mask through a lookup. The blur is so wide that the mask is
+        blurred at a quarter of the size and scaled up, which looks the same and costs a fraction of blurring the
+        whole canvas. The picture covers the disc and 2.5 blur radii round it, past which the halo rounds to 0."""
+        blur = rad * 0.35 + 1
+        q = max(1, min(4, int(blur // 3)))         # small halos, at the start, are blurred at full size
+        half = int(math.ceil(rad + 2.5 * blur + 2))
+        n = max(1, int(math.ceil(2 * half / q)))
+        mask = Image.new("L", (n, n), 0)
+        c, r = n / 2, rad / q
+        ImageDraw.Draw(mask).ellipse((c - r, c - r, c + r, c + r), fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(blur / q))
+        size = n * q
+        if q > 1:
+            mask = mask.resize((size, size), Image.BICUBIC)
+        rgba = _rgba(self.c_hub, 0.12)
+        halo = Image.merge("RGBA", [mask.point([v * c // 255 for v in range(256)]) for c in rgba])
+        return halo, (-size / 2, -size / 2)
 
     def _draw_fan(self, canvas, fan, now):
         """A fan's lines and slots; the slots grow out of the slot it opened from."""
@@ -2294,20 +2352,23 @@ class Ring:
         k = sc * (1.0 + 0.12 * h) / 1.12
         w0 = spr.size[0]
         wk = max(1, int(w0 * k))
-        if wk != w0:
-            # A slot keeps its size from frame to frame unless it is growing, shrinking or easing its hover, and a
-            # settled one is still drawn at 1/1.12 of its sprite: the last resize is kept per slot and reused while
-            # the picture and the pixel size are the same.
-            last = self._resized.get(key)
-            if last is not None and last[0] is spr and last[1] == wk:
-                spr = last[2]
-            else:
-                src, spr = spr, spr.resize((wk, wk), Image.BILINEAR)
-                self._resized[key] = (src, wk, spr)
-        if rot:
-            spr = spr.rotate(rot, resample=Image.BILINEAR)
-        if blur > 0.3:
-            spr = spr.filter(ImageFilter.GaussianBlur(blur))
+        if blur >= BLUR_HALF_AT and wk >= 16 and not rot:
+            spr = _blurred_small(spr, wk, blur)
+        else:
+            if wk != w0:
+                # A slot keeps its size from frame to frame unless it is growing, shrinking or easing its hover, and
+                # a settled one is still drawn at 1/1.12 of its sprite: the last resize is kept per slot and reused
+                # while the picture and the pixel size are the same.
+                last = self._resized.get(key)
+                if last is not None and last[0] is spr and last[1] == wk:
+                    spr = last[2]
+                else:
+                    src, spr = spr, spr.resize((wk, wk), Image.BILINEAR)
+                    self._resized[key] = (src, wk, spr)
+            if rot:
+                spr = spr.rotate(rot, resample=Image.BILINEAR)
+            if blur > 0.3:
+                spr = spr.filter(ImageFilter.GaussianBlur(blur))
         spr = _fade(spr, alpha)
         if spr is not None:
             _blit(canvas, spr, px - wk / 2, py - wk / 2)
