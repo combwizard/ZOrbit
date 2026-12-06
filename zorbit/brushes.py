@@ -108,16 +108,17 @@ def user_assets_of(ins, stamps=None) -> Path | None:
     return found
 
 
-def zbrush_dirs() -> dict:
+def zbrush_dirs(pids=None) -> dict:
     """The installation and the user-assets folder the library is read from. They are the ZBrush that is running
     (the newest, when several run), so the list holds what that ZBrush can load; with none running, the newest
     installed: the newest install that recorded its path (ZBrush 2026 and newer write installpath.txt), else the
     newest the install scan finds. The user-assets folder is the running version's own; a running ZBrush 2022 to 2025
-    has none, since those keep everything in the installation."""
+    has none, since those keep everything in the installation. pids: the running ZBrush.exe process ids, when the
+    caller already has them (see installs.running_installs)."""
     res = {"install": None, "user_assets": None}
     stamps = _maxon_stamps()
     try:
-        running = _installs.running_installs()
+        running = _installs.running_installs(pids)
     except Exception:
         running = []
     if running:
@@ -146,10 +147,10 @@ def zbrush_dirs() -> dict:
     return res
 
 
-def dirs_signature() -> tuple:
+def dirs_signature(pids=None) -> tuple:
     """What zbrush_dirs() answers, as a value to compare: the app reads the library again when it changes, as when
     another ZBrush starts."""
-    d = zbrush_dirs()
+    d = zbrush_dirs(pids)
     return tuple(os.path.normcase(str(p)) if p else None for p in (d["install"], d["user_assets"]))
 
 

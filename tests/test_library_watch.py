@@ -27,7 +27,7 @@ def fresh_library(monkeypatch, tmp_path):
     monkeypatch.setattr(brushes, "_index", None)
     monkeypatch.setattr(brushes, "_walk", None)
     monkeypatch.setattr(brushes, "_walk_t0", float("-inf"))
-    monkeypatch.setattr(brushes, "zbrush_dirs", lambda: {"install": None, "user_assets": None})
+    monkeypatch.setattr(brushes, "zbrush_dirs", lambda pids=None: {"install": None, "user_assets": None})
     monkeypatch.setattr(paths, "CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
 
@@ -133,7 +133,7 @@ def test_another_zbrush_starting_reads_the_library_again(app, monkeypatch):
     app._check_library_folders()
     app._check_library_folders()
     assert app._lib_rebuild is None and not calls                # the same ZBrush (none): nothing to do
-    monkeypatch.setattr(brushes, "zbrush_dirs", lambda: {"install": Path("C:/Programs/ZBrush 2026"), "user_assets": None})
+    monkeypatch.setattr(brushes, "zbrush_dirs", lambda pids=None: {"install": Path("C:/Programs/ZBrush 2026"), "user_assets": None})
     app._check_library_folders()
     wait_done(app)
     assert calls == ["alpha"] and any(s.startswith("the ZBrush in use changed") for s in lines)
