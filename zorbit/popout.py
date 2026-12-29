@@ -598,6 +598,12 @@ class PopoutApi(webapi.LibraryApi, webapi.TagApi):
         self._pop.hover(seq, name, rect, side)
         return True
 
+    def popout_pointer(self):
+        """The cursor came onto the browser's page or left it: raw mouse input is watched only while it is there. Which
+        of the two is not said: calls can arrive out of order, so _pen_check looks where the cursor is now."""
+        self._pop._pen_check()
+        return True
+
     def popout_strip_note(self, text):
         """A message from the strip's page, which has no room for its own toasts: shown near the cursor."""
         self._pop.note(str(text or "")[:300])
@@ -742,7 +748,7 @@ class BrowserWindow:
                                              W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_SHOWWINDOW)
             else:                                      # shown through pywebview: the form has to know it is visible, or the
                 self._show_hidden(zb, activate)        # web view inside stays "hidden" and paints nothing
-            self.pop._pen_check(tell=True)             # raw input on, or this page told what the others know
+            self.pop._pen_check(tell=True)             # raw input on if the cursor is here, or this page told what the others know
             if not activate:
                 _log(f"shown without the focus{self.name()}")
                 return
@@ -915,7 +921,7 @@ class Popout(BrowserWindow):
         self._mru = [self]                   # the windows by their last use, most recent first (_used, _target)
         self._restored = False               # the windows popout.json "extras" lists have been brought back (once)
         self._ending = False                 # on_end_session has run
-        self._pen_wanted = False             # a browser window is up: the control window watches raw mouse input (_pen_check)
+        self._pen_wanted = False             # the cursor is over a browser window: raw mouse input is watched (_pen_check)
         self._pen_devices = set()            # raw input devices seen moving the cursor absolutely: a tablet's (pointer_source)
         self._pen_last = None                # "pen" or "mouse": what moved the cursor last (control window thread)
         self._pen_queued = False             # a _tell_pen is waiting in the work queue
@@ -1036,15 +1042,18 @@ class Popout(BrowserWindow):
     # --- pen or mouse: which moved the cursor last (see pointer_source) ---------------------------------
     # One watch per process, on the control window (Windows gives a process's raw mouse input to one window); each
     # browser window's page has its own idea of what it was told (BrowserWindow._pen_told).
-    def _browser_up(self) -> bool:
-        """A browser window is up: the first one (as the browser, not the strip) or another one. A minimised one is not
-        (IsWindowVisible is true for it); restored from the taskbar, the theme poll turns the watch on within half a
-        second, while the browser is in front and Windows marks the pen's moves anyway."""
+    def _browsers_up(self) -> list:
+        """The browser windows that are up: the first one (as the browser, not the strip) and the others. A minimised one
+        is not (IsWindowVisible is true for it)."""
         def up(win):
             return win.visible() and not user32.IsIconic(win.hwnd)
-        if self.mode == "browser" and up(self):
-            return True
-        return any(e.ready and not e.closing and up(e) for e in list(self.extras))
+        first = [self] if self.mode == "browser" and up(self) else []
+        return first + [e for e in list(self.extras) if e.ready and not e.closing and up(e)]
+
+    def _pointer_over(self, wins) -> bool:
+        """The cursor is over one of these windows, and nothing covers it there."""
+        root = W.root_at_cursor()
+        return bool(root) and any(win.hwnd == root for win in wins)
 
     def _pen_pages(self) -> list:
         """The windows whose page hears __popoutPen: loaded, not closing, and the browser (not the strip); hidden ones
@@ -1056,14 +1065,18 @@ class Popout(BrowserWindow):
         return [win for win in self._pen_pages() if win._pen_told is not pen]
 
     def _pen_check(self, tell=False):
-        """Watch raw mouse input while a browser window is up, and only then: every move anywhere is a message to this
-        process. Asked after each show and hide, as a window closes, and at each theme poll; the control window's thread
-        does the (un)registering. tell (a show): when the watch stays on, a page that does not know yet (a new window,
-        a reloaded page) is told now, not at the next move."""
+        """Watch raw mouse input while the cursor is over a browser window, and only then: while it is watched, every move
+        anywhere is a message to this process, a pen stroke in ZBrush's canvas included, and only a press in a browser
+        window needs the answer. Asked when a page says the cursor came or went (popout_pointer), after each show and
+        hide, as a window closes, and at each theme poll, which catches what the page does not see (the cursor over the
+        window's frame, another window put on top); the control window's thread does the (un)registering. tell (a show):
+        when the watch stays on, a page that does not know yet (a new window, a reloaded page) is told now, not at the
+        next move."""
         with self._pen_lock:                           # shows, hides and the theme poll all ask: the posts keep their order
-            want = bool(self.ready and not self.quitting and self._browser_up())
             if not self.ctl:
                 return
+            up = self._browsers_up() if self.ready and not self.quitting else []
+            want = bool(up) and self._pointer_over(up)
             if want != self._pen_wanted:
                 self._pen_wanted = want
                 W.PostMessageW(self.ctl, WM_APP_PEN, 1 if want else 0, 0)
@@ -1071,23 +1084,21 @@ class Popout(BrowserWindow):
                 W.PostMessageW(self.ctl, WM_APP_PEN, PEN_TELL, 0)
 
     def _pen_watch(self, on):
-        """Control window thread: raw mouse input on or off. Turned on, every page starts again from a mouse (moves
-        were not watched while no window was up), and the next move that says otherwise tells them."""
+        """Control window thread: raw mouse input on or off. Turned on, the pages keep what they last heard, though moves
+        were not watched while the cursor was elsewhere: a pen that comes back can press before a report about it reaches
+        the page, while a mouse moves, and so says what it is, well before it presses."""
         ok = W.watch_raw_mouse(self.ctl, on)
         if on and not ok:
             with self._pen_lock:                       # not watching after all: the next check (the theme poll) tries again
                 self._pen_wanted = False
         if on and ok:
-            self._pen_last = None
-            for win in (self, *list(self.extras)):
-                win._pen_told = None
-            self._queue_tell()
+            self._queue_tell()                         # a page that has heard nothing yet
         if not ok and not self._watch_failed:
             self._watch_failed = True                  # said once: a retry every half second would fill the log
             _log(f"raw mouse input could not be turned {'on' if on else 'off'}: {ctypes.get_last_error()}")
 
     def _on_raw_mouse(self, lparam):
-        """Control window thread, for every mouse report while a browser window is up: kept short."""
+        """Control window thread, for every mouse report while the cursor is over a browser window: kept short."""
         r = W.read_raw_mouse(lparam)
         if not r:
             return

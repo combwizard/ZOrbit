@@ -162,7 +162,7 @@ Click the search box once. If you have to do that every time, send `popout.log` 
 
 ### A pen drag in the browser picks up a card instead of scrolling
 
-While ZBrush is in front, a Wacom pen moves the cursor as a mouse, so the browser cannot tell your first stroke in it from a mouse drag. ZOrbit watches which device moved the cursor last, and scrolls the grid when it was the pen. The first time it sees a pen, `popout.log` says `a pen moved the cursor`.
+While ZBrush is in front, a Wacom pen moves the cursor as a mouse, so the browser cannot tell your first stroke in it from a mouse drag. While the cursor is over a browser window, ZOrbit watches which device moves it, and scrolls the grid when that was the pen. The first time it sees a pen, `popout.log` says `a pen moved the cursor`.
 
 If a pen drag still picks up a card, and that line is missing, your tablet probably moves the cursor like a mouse, without saying it is a pen. That happens with the pen set to **Mouse mode** in the tablet's settings. Switch the pen to **Pen mode**, or drag the scroll bar at the side of the grid. Once the browser is in front, the pen normally reaches it as a pen and scrolls as usual.
 

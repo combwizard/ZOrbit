@@ -142,6 +142,8 @@ CallNextHookEx = _sig(user32, "CallNextHookEx", LRESULT, w.HHOOK, ctypes.c_int, 
 GetAsyncKeyState = _sig(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
 GetSystemMetrics = _sig(user32, "GetSystemMetrics", ctypes.c_int, ctypes.c_int)
 GetCursorPos = _sig(user32, "GetCursorPos", w.BOOL, ctypes.POINTER(w.POINT))
+WindowFromPoint = _sig(user32, "WindowFromPoint", w.HWND, w.POINT)
+GetAncestor = _sig(user32, "GetAncestor", w.HWND, w.HWND, w.UINT)
 GetForegroundWindow = _sig(user32, "GetForegroundWindow", w.HWND)
 GetWindowThreadProcessId = _sig(user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD))
 GetClassNameW = _sig(user32, "GetClassNameW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int)
@@ -217,6 +219,7 @@ WM_COPYDATA = 0x004A
 WM_SETTINGCHANGE = 0x001A
 WM_INPUT = 0x00FF
 RIDEV_REMOVE, RIDEV_INPUTSINK = 0x1, 0x100
+GA_ROOT = 2
 RID_INPUT, RIM_TYPEMOUSE = 0x10000003, 0
 MOUSE_MOVE_ABSOLUTE = 0x1
 PEN_SIGNATURE_MASK, PEN_SIGNATURE = 0xFFFFFF00, 0xFF515700   # MI_WP_SIGNATURE: Windows' mouse made from pen or touch
@@ -272,6 +275,15 @@ def cursor_pos() -> tuple[int, int]:
     pt = w.POINT()
     GetCursorPos(ctypes.byref(pt))
     return pt.x, pt.y
+
+
+def root_at_cursor() -> int:
+    """The top-level window under the cursor, 0 when there is none or the cursor cannot be read (a locked desktop)."""
+    pt = w.POINT()
+    if not GetCursorPos(ctypes.byref(pt)):
+        return 0
+    h = WindowFromPoint(pt)
+    return int(GetAncestor(h, GA_ROOT) or 0) if h else 0
 
 
 def send_keys(events) -> int:

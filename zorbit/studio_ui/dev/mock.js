@@ -1393,6 +1393,7 @@
       window.__mockStripSize = { w: w, h: h };
       return Promise.resolve(true);
     },
+    popout_pointer: function () { return Promise.resolve(true); },
     popout_strip_hover: function (seq, name) { if (name) console.log('[mock] popout_strip_hover', name); return Promise.resolve(true); },
     popout_strip_note: function (text) { console.log('[mock] popout_strip_note', text); return Promise.resolve(true); },
     popout_release_focus: function () { console.log('[mock] popout_release_focus'); return Promise.resolve(true); },
