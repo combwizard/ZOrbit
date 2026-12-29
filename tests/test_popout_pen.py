@@ -50,6 +50,8 @@ def pop(monkeypatch):
     p.window, p.ctl, p.ready, p.up = _Window(), 0x99, True, True
     p._loaded.set()
     monkeypatch.setattr(p, "visible", lambda: p.up)
+    p.over = True                                         # the cursor is over whichever window is up
+    monkeypatch.setattr(p, "_pointer_over", lambda wins: p.over)
     p.reports, p.posted = [], []
     monkeypatch.setattr(popout.W, "read_raw_mouse", lambda lparam: p.reports.pop(0))
     monkeypatch.setattr(popout.W, "PostMessageW", lambda hwnd, msg, wp, lp: p.posted.append((msg, wp)) or True)
@@ -152,16 +154,55 @@ def test_raw_input_is_watched_only_while_the_browser_is_up(pop):
     assert pop.posted == [(popout.WM_APP_PEN, 1), (popout.WM_APP_PEN, 0), (popout.WM_APP_PEN, 1), (popout.WM_APP_PEN, 0)]
 
 
-def test_turning_the_watch_on_starts_the_page_again_from_a_mouse(pop, monkeypatch):
+def test_raw_input_is_watched_only_while_the_cursor_is_over_the_browser(pop):
+    """A pen stroke in ZBrush with the browser beside it must not wake this process at every report."""
+    api = popout.PopoutApi(pop)
+    pop.over = False                                      # the browser is up, the pen is in ZBrush's canvas
+    pop._pen_check()
+    pop._pen_check(tell=True)
+    assert pop.posted == []
+    pop.over = True
+    assert api.popout_pointer() is True                   # the page: the cursor came
+    api.popout_pointer()
+    assert pop.posted == [(popout.WM_APP_PEN, 1)]
+    pop.over = False                                      # it left over the window's frame: only the poll sees it
+    pop._pen_check()
+    assert pop.posted == [(popout.WM_APP_PEN, 1), (popout.WM_APP_PEN, 0)]
+
+
+def test_a_late_message_from_the_page_goes_by_where_the_cursor_is_now(pop):
+    api = popout.PopoutApi(pop)
+    api.popout_pointer()
+    pop.over = False
+    api.popout_pointer()
+    api.popout_pointer()                                  # the enter's call, arriving after the leave's
+    assert pop.posted == [(popout.WM_APP_PEN, 1), (popout.WM_APP_PEN, 0)]
+
+
+def test_the_cursor_is_over_a_browser_only_when_that_window_is_on_top_there(monkeypatch):
+    p = popout.Popout({"tag": None, "kind": None, "managed": True, "show": False, "zbrush": 0})
+    ext = popout.ExtraWindow(p, "e1", {"id": "e1"})
+    p.hwnd, ext.hwnd = 0x301, 0x302
+    at = {"root": 0x302}
+    monkeypatch.setattr(popout.W, "root_at_cursor", lambda: at["root"])
+    assert p._pointer_over([p, ext]) and not p._pointer_over([p])
+    at["root"] = 0x999                                    # ZBrush, or a window covering the browser
+    assert not p._pointer_over([p, ext])
+    p.hwnd = at["root"] = 0                               # no window yet, and nothing readable under the cursor
+    assert not p._pointer_over([p])
+
+
+def test_the_page_keeps_what_it_heard_while_the_cursor_was_elsewhere(pop, monkeypatch):
     monkeypatch.setattr(popout.W, "watch_raw_mouse", lambda hwnd, on: True)
     feed(pop, PEN)
-    run_work(pop)                                         # the page has the pen; then the window goes, and comes back
+    run_work(pop)                                         # the page has the pen; then the pen goes to ZBrush, and comes back
+    pop._pen_watch(False)
     pop._pen_watch(True)
     run_work(pop)
-    assert told(pop) == ["true", "false"]                 # the mouse may have moved while nobody watched
-    feed(pop, PEN)
+    assert told(pop) == ["true"]                          # a press at once is still the pen's
+    feed(pop, MOUSE)                                      # the mouse came instead: its first move says so
     run_work(pop)
-    assert told(pop) == ["true", "false", "true"]
+    assert told(pop) == ["true", "false"]
 
 
 def test_a_report_that_cannot_be_read_still_frees_the_input(pop, monkeypatch):
@@ -229,7 +270,7 @@ def test_one_page_that_does_not_answer_leaves_the_others_told(pop):
     assert pop._work.empty()
 
 
-def test_turning_the_watch_on_starts_every_page_again_from_a_mouse(pop, monkeypatch):
+def test_every_page_keeps_what_it_heard_while_no_window_was_up(pop, monkeypatch):
     ext = add_extra(pop)
     pop._pen_check()
     deliver(pop, monkeypatch)
@@ -243,7 +284,7 @@ def test_turning_the_watch_on_starts_every_page_again_from_a_mouse(pop, monkeypa
     assert pop.posted == [(popout.WM_APP_PEN, 0), (popout.WM_APP_PEN, 1)]
     deliver(pop, monkeypatch)
     run_work(pop)
-    assert told(pop) == told(ext) == ["false", "true", "false"]
+    assert told(pop) == told(ext) == ["false", "true"]
 
 
 def test_the_watch_stays_on_while_any_browser_window_is_up(pop):

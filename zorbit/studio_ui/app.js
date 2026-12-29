@@ -7534,27 +7534,36 @@ async function bootPopout() {
 /* A pen stroke that reaches the page as a mouse scrolls the grid, as a pen's stroke does once the window is in front. While a Wintab
    program (ZBrush) has the foreground, the Wacom driver moves the cursor as a mouse, so the press that brings this window to the front
    arrives as a mouse and would pick up the card under it. The page cannot tell that from a mouse: popout.py reads the raw input and says
-   whether a pen moved the cursor last (__popoutPen). Only that press, the one that brought the window to the front: from then on the
+   whether a pen moved the cursor last (__popoutPen). It reads it only while the cursor is over a browser window, so it is told when the
+   cursor comes and goes (popout_pointer). Only that press, the one that brought the window to the front: from then on the
    pen arrives as a pen and scrolls by itself, and a mouse press always drags. A tap still picks. */
 const PEN_PAN = { SLOP: 4, FOCUS_MS: 400 };           // px before a press becomes a scroll; how soon after the window took the focus its press counts
 function installPenPan() {
   let penLast = false, focusAt = -1e9, pan = null;
   window.__popoutPen = on => { penLast = !!on; return true; };
+  for (const t of ['mouseenter', 'mouseleave']) {
+    document.documentElement.addEventListener(t, () => { if (S.popMode !== 'strip') call('popout_pointer').catch(() => {}); });
+  }
   window.addEventListener('focus', e => { if (e.target === window) focusAt = performance.now(); });
   window.addEventListener('pointerdown', e => {
     pan = null;
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !penLast) return;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
     if (document.hasFocus() && performance.now() - focusAt > PEN_PAN.FOCUS_MS) return;    // the window was in front already
     const sc = e.target && e.target.closest && e.target.closest('.b-scroll');
-    if (sc) pan = { id: e.pointerId, sc, x: e.clientX, y: e.clientY, top: sc.scrollTop, moved: false };
+    if (sc) pan = { id: e.pointerId, sc, x: e.clientX, y: e.clientY, top: sc.scrollTop, moved: false };    // pen or mouse: asked once it moves, since the answer can come just after the press
   }, true);
   // Before anything else sees it (window, capture): the card's own drag and the scroll bar's look at dragstart.
-  window.addEventListener('dragstart', e => { if (pan) { e.preventDefault(); e.stopPropagation(); } }, true);
+  window.addEventListener('dragstart', e => {
+    if (!pan) return;
+    if (!pan.moved && !penLast) { pan = null; return; }    // a mouse: the card is picked up
+    e.preventDefault(); e.stopPropagation();
+  }, true);
   window.addEventListener('pointermove', e => {
     if (!pan || e.pointerId !== pan.id) return;
     if (!(e.buttons & 1)) { pan = null; return; }
     const dy = e.clientY - pan.y;
     if (!pan.moved) {
+      if (!penLast) return;
       if (Math.abs(dy) < PEN_PAN.SLOP && Math.abs(e.clientX - pan.x) < PEN_PAN.SLOP) return;
       pan.moved = true;
       try { pan.sc.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone: the moves stop by themselves */ }

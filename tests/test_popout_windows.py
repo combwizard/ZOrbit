@@ -708,8 +708,10 @@ def test_another_window_never_takes_the_strip_start(pop, env):
 
 
 def test_the_pen_watch_is_on_while_any_browser_window_is_up(pop, env, monkeypatch):
-    """One raw-input watch for the process (see test_popout_pen): on with the first browser window shown, kept while
-    another is up, off when the last one hides or closes; a window shown while it is on asks for its page to be told."""
+    """With the cursor over them, one raw-input watch for the process (see test_popout_pen): on with the
+    first browser window shown, kept while another is up, off when the last one hides or closes; a window shown while it is
+    on asks for its page to be told."""
+    monkeypatch.setattr(pop, "_pointer_over", lambda wins: True)
     posted = []
     monkeypatch.setattr(popout.W, "PostMessageW", lambda h, msg, wp, lp: posted.append((msg, wp)) or True)
     pens = lambda: [wp for msg, wp in posted if msg == popout.WM_APP_PEN]
@@ -729,6 +731,7 @@ def test_the_pen_watch_is_on_while_any_browser_window_is_up(pop, env, monkeypatc
 
 
 def test_the_pen_watch_is_off_while_the_first_window_is_the_strip(pop, env, monkeypatch):
+    monkeypatch.setattr(pop, "_pointer_over", lambda wins: True)
     posted = []
     monkeypatch.setattr(popout.W, "PostMessageW", lambda h, msg, wp, lp: posted.append((msg, wp)) or True)
     monkeypatch.setattr(popout.winframe, "set_fitted", lambda h, on: True)

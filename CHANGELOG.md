@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- An open browser no longer handles every pen and mouse movement while you sculpt. It used to watch which device moves
+  the cursor the whole time a browser window was up, so that your first pen drag in it scrolls. Now it does so only
+  while the cursor is over a browser window. (#213)
+
 ## [0.25.1] - 2026-12-06
 
 ZOrbit 0.25.1 reads ZBrush 2027.1's own user assets folder, which it missed before, and names two installs of
